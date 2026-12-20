@@ -11,7 +11,7 @@ if (existsSync(envPath)) {
     const idx = trimmed.indexOf("=");
     if (idx === -1) continue;
     const key = trimmed.slice(0, idx).trim();
-    const val = trimmed.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
+    const val = trimmed.slice(idx + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
     if (!process.env[key]) process.env[key] = val;
   }
 }
@@ -24,18 +24,28 @@ function env(key: string, fallback?: string): string {
   return val;
 }
 
+function envRequired(key: string): string {
+  const val = env(key);
+  if (!val) throw new Error(`${key} darf nicht leer sein`);
+  return val;
+}
+
+function envList(key: string): string[] {
+  return (process.env[key] ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+}
+
 function envBool(key: string, fallback = "false"): boolean {
   return env(key, fallback).toLowerCase() === "true";
 }
 
 export const config = {
   PORT:          parseInt(env("PORT", "3000"), 10),
-  WEBHOOK_TOKEN: env("WEBHOOK_TOKEN"),
+  WEBHOOK_TOKEN: envRequired("WEBHOOK_TOKEN"),
 
   // ── Telegram ──────────────────────────────────────────────────────────────
   TELEGRAM_ENABLED:  envBool("TELEGRAM_ENABLED"),
   TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN ?? "",
-  TELEGRAM_CHAT_IDS:  (process.env.TELEGRAM_CHAT_IDS ?? "").split(",").filter(Boolean),
+  TELEGRAM_CHAT_IDS:  envList("TELEGRAM_CHAT_IDS"),
 
   // ── ntfy ──────────────────────────────────────────────────────────────────
   NTFY_ENABLED:  envBool("NTFY_ENABLED"),
@@ -50,12 +60,12 @@ export const config = {
   SMTP_USER:      process.env.SMTP_USER ?? "",
   SMTP_PASS:      process.env.SMTP_PASS ?? "",
   SMTP_FROM:      process.env.SMTP_FROM ?? "",
-  EMAIL_TO:       (process.env.EMAIL_TO ?? "").split(",").filter(Boolean),
+  EMAIL_TO:       envList("EMAIL_TO"),
 
   // ── SMS via sipgate / Twilio ───────────────────────────────────────────────
   SMS_ENABLED:    envBool("SMS_ENABLED"),
   SMS_PROVIDER:   (process.env.SMS_PROVIDER ?? "sipgate") as "sipgate" | "twilio",
-  SMS_TO:         (process.env.SMS_TO ?? "").split(",").filter(Boolean),
+  SMS_TO:         envList("SMS_TO"),
 
   // sipgate
   SIPGATE_TOKEN_ID: process.env.SIPGATE_TOKEN_ID ?? "",

@@ -1,6 +1,6 @@
 [Unit]
 Description=LUPUS Alert Server – Webhook Alarmierung
-Documentation=https://github.com/your-org/lupus-alert
+Documentation=https://github.com/yodaeichen/lupus-alert
 After=network-online.target
 Wants=network-online.target
 
@@ -23,8 +23,8 @@ ProtectSystem=strict
 ReadWritePaths=/opt/lupus-alert
 ProtectHome=true
 
-# Environment
-EnvironmentFile=/opt/lupus-alert/.env
+# Die Einstellungen liest das Programm selbst aus /opt/lupus-alert/.env.
+# systemd würde Sonderzeichen wie Backslash oder Anführungszeichen in Passwörtern verändern.
 
 [Install]
 WantedBy=multi-user.target

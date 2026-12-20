@@ -3,7 +3,7 @@
 > Webhook-Empfänger für **LUPUS Mobilfunk-Rauchwarnmelder** – alarmiert parallel per Telegram, ntfy Push, E-Mail und SMS.
 
 ![CI](https://github.com/yodaeichen/lupus-alert/actions/workflows/ci.yml/badge.svg)
-![Node](https://img.shields.io/badge/Node.js-20-green?logo=node.js)
+![Node](https://img.shields.io/badge/Node.js-24-green?logo=node.js)
 ![Platform](https://img.shields.io/badge/Proxmox-LXC-orange?logo=proxmox)
 ![License](https://img.shields.io/badge/Lizenz-MIT-blue)
 
@@ -19,7 +19,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/yodaeichen/lupus-alert/main/
 
 Das Skript fragt interaktiv alle Einstellungen ab und richtet vollautomatisch ein:
 - Debian 12 LXC Container
-- Node.js 20 + pnpm
+- Node.js 24
 - Alle Benachrichtigungskanäle
 - systemd Service mit Autostart
 
@@ -35,7 +35,7 @@ LUPUS SD-GSM (Mobilfunk-Rauchwarnmelder)
         │  Authorization: Bearer <token>
         ▼
 ┌──────────────────────────────────────────────┐
-│         Debian 12 LXC · Node.js 20           │
+│         Debian 12 LXC · Node.js 24           │
 │              Hono Webhook Server             │
 │                                              │
 │  ┌──────────────┐    ┌───────────────────┐   │
@@ -169,6 +169,9 @@ pct exec [CT-ID] -- systemctl status lupus-alert
 
 ## Sicherheit
 
+> Dieses Projekt ergänzt die Rauchwarnmelder nur um Benachrichtigungen. Es ersetzt weder den Melder noch den Notruf 112.
+> Nach der Einrichtung und danach regelmäßig alle Kanäle testen.
+
 - Der **Webhook-Token** schützt vor unbefugten Anfragen (Bearer Auth)
 - Service läuft unter eigenem `lupus`-Systembenutzer (keine Shell, kein Home)
 - systemd-Hardening: `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`
@@ -179,9 +182,13 @@ pct exec [CT-ID] -- systemctl status lupus-alert
 ```
 # /etc/caddy/Caddyfile (im LXC oder auf dem Host)
 alarm.example.com {
-    reverse_proxy localhost:3000
+    @extern path /webhook/* /health
+    reverse_proxy @extern localhost:3000
 }
 ```
+
+Das Dashboard unter `/` hat keine Anmeldung und zeigt Geräte, Standorte und Alarmzeiten. Deshalb nur den Webhook
+nach außen freigeben, wie oben gezeigt.
 
 ---
 
@@ -189,9 +196,9 @@ alarm.example.com {
 
 | Komponente | Version |
 |-----------|---------|
-| Runtime | Node.js 20 LTS |
+| Runtime | Node.js 24 LTS |
 | Framework | [Hono](https://hono.dev) v4 |
-| Paketmanager | pnpm |
+| Paketmanager | npm |
 | Sprache | TypeScript 5 |
 | E-Mail | nodemailer |
 | Betriebssystem | Debian 12 (Bookworm) LXC |

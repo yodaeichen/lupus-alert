@@ -3,17 +3,16 @@
 #  LUPUS Alert Server – One-Line Installer
 #  Aufruf (auf dem Proxmox-Host als root):
 #
-#  bash <(curl -fsSL https://raw.githubusercontent.com/DEIN_USER/lupus-alert/main/install.sh)
+#  bash <(curl -fsSL https://raw.githubusercontent.com/yodaeichen/lupus-alert/main/install.sh)
 #
 # ══════════════════════════════════════════════════════════════════════════════
 
 set -euo pipefail
 
 # ── Repo-Konfiguration ────────────────────────────────────────────────────────
-GITHUB_USER="${GITHUB_USER:yodaeichen}"
+GITHUB_USER="${GITHUB_USER:-yodaeichen}"
 GITHUB_REPO="${GITHUB_REPO:-lupus-alert}"
 GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
-RAW_BASE="https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/${GITHUB_BRANCH}"
 REPO_URL="https://github.com/${GITHUB_USER}/${GITHUB_REPO}"
 
 # ── Farben ────────────────────────────────────────────────────────────────────
@@ -28,7 +27,7 @@ ask()  { echo -en "${ORANGE}${BOLD} ❯  ${NC}$* "; }
 step() { echo -e "\n${BOLD}━━━ $* $(printf '━%.0s' {1..40})${NC}\n"; }
 
 # ── Banner ────────────────────────────────────────────────────────────────────
-clear
+clear 2>/dev/null || true
 echo -e "${RED}${BOLD}"
 cat <<'BANNER'
   ██╗     ██╗   ██╗██████╗ ██╗   ██╗███████╗
@@ -50,7 +49,6 @@ step "Voraussetzungen prüfen"
 command -v pct    &>/dev/null    || err "pct nicht gefunden – bitte auf Proxmox-Host ausführen!"
 command -v pvesh  &>/dev/null    || err "pvesh nicht gefunden!"
 command -v curl   &>/dev/null    || err "curl nicht gefunden!"
-command -v openssl &>/dev/null   || warn "openssl nicht gefunden – Token-Generierung manuell nötig"
 ok "Proxmox-Host erkannt ($(pveversion | head -1))"
 
 # ── LXC Konfiguration ─────────────────────────────────────────────────────────
@@ -82,7 +80,7 @@ if [[ "$CT_IP" != "dhcp" ]]; then
 fi
 
 ask "Root-Passwort für den Container:"; read -rs CT_PASS; echo ""
-[[ -n "$CT_PASS" ]] || err "Passwort darf nicht leer sein!"
+[[ ${#CT_PASS} -ge 5 ]] || err "Das Passwort braucht mindestens 5 Zeichen (Vorgabe von Proxmox)."
 
 # ── Alert-Konfiguration ───────────────────────────────────────────────────────
 step "Alert-Kanäle konfigurieren"
@@ -90,7 +88,7 @@ step "Alert-Kanäle konfigurieren"
 # Webhook Token
 ask "Webhook-Token (leer = auto-generieren):"; read -r v
 if [[ -z "$v" ]]; then
-  WEBHOOK_TOKEN=$(openssl rand -hex 32 2>/dev/null || cat /proc/sys/kernel/random/uuid | tr -d '-')
+  WEBHOOK_TOKEN=$(openssl rand -hex 32 2>/dev/null || tr -d '-' < /proc/sys/kernel/random/uuid)
   echo -e "  ${GREEN}Generiert:${NC} $WEBHOOK_TOKEN"
 else
   WEBHOOK_TOKEN="$v"
@@ -175,10 +173,14 @@ ask "Jetzt installieren? [J/n]:"; read -r v
 # ── Debian 12 Template ────────────────────────────────────────────────────────
 step "Debian 12 LXC-Template"
 TEMPLATE_STORE="local"
-TEMPLATE="debian-12-standard_12.7-1_amd64.tar.zst"
-if [[ ! -f "/var/lib/vz/template/cache/${TEMPLATE}" ]]; then
+# Die Versionsnummer im Namen ändert sich laufend, deshalb die aktuelle aus dem Katalog nehmen
+pveam update &>/dev/null || warn "Template-Katalog nicht aktualisiert – nutze den vorhandenen Stand"
+TEMPLATE=$(pveam available --section system 2>/dev/null | awk '$2 ~ /^debian-12-standard_.*amd64/ {print $2}' | sort -V | tail -n 1)
+VORHANDEN=$(pveam list "$TEMPLATE_STORE" 2>/dev/null | awk '$1 ~ /debian-12-standard_.*amd64/ {sub(/.*\//, "", $1); print $1}' | sort -V | tail -n 1)
+[[ -n "$TEMPLATE" ]] || TEMPLATE="$VORHANDEN"
+[[ -n "$TEMPLATE" ]] || err "Kein Debian-12-Template gefunden (pveam available --section system)."
+if [[ "$TEMPLATE" != "$VORHANDEN" ]]; then
   msg "Lade Template herunter..."
-  pveam update &>/dev/null
   pveam download "$TEMPLATE_STORE" "$TEMPLATE"
 fi
 ok "Template: $TEMPLATE"
@@ -203,7 +205,13 @@ pct create "$CT_ID" "${TEMPLATE_STORE}:vztmpl/${TEMPLATE}" \
   --start     1
 
 ok "Container CT${CT_ID} gestartet"
-sleep 4
+msg "Warte auf das Netzwerk im Container..."
+NETZ=""
+for _ in {1..30}; do
+  if pct exec "$CT_ID" -- getent hosts github.com </dev/null &>/dev/null; then NETZ=1; break; fi
+  sleep 2
+done
+[[ -n "$NETZ" ]] || err "Der Container erreicht github.com nicht. Bitte IP, Gateway und DNS prüfen. CT${CT_ID} bleibt zur Prüfung stehen."
 
 # ── .env schreiben ────────────────────────────────────────────────────────────
 ENVTMP=$(mktemp)
@@ -239,27 +247,31 @@ TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
 TWILIO_FROM=${TWILIO_FROM}
 ENVEOF
 
-pct push "$CT_ID" "$ENVTMP" /root/.lupus-env
+pct push "$CT_ID" "$ENVTMP" /root/.lupus-env --perms 600
 rm -f "$ENVTMP"
 
 # ── App im Container installieren ─────────────────────────────────────────────
 step "Installiere LUPUS Alert Server im Container"
 
-pct exec "$CT_ID" -- bash -euo pipefail <<INNERSCRIPT
+# Als Datei übergeben: Über die Standardeingabe könnte apt Teile des Skripts verschlucken
+INNERTMP=$(mktemp)
+cat > "$INNERTMP" <<INNERSCRIPT
+#!/usr/bin/env bash
+set -euo pipefail
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
 export DEBIAN_FRONTEND=noninteractive
 echo "--- Pakete ---"
 apt-get update -q
 apt-get install -y -q curl ca-certificates git
 
-echo "--- Node.js 20 ---"
-curl -fsSL https://deb.nodesource.com/setup_20.x | bash - &>/dev/null
+echo "--- Node.js 24 ---"
+curl -fsSL https://deb.nodesource.com/setup_24.x -o /tmp/nodesource.sh
+bash /tmp/nodesource.sh >/dev/null
+rm -f /tmp/nodesource.sh
 apt-get install -y -q nodejs
 
-echo "--- pnpm ---"
-npm install -g pnpm@latest --silent
-
 echo "--- Repo clonen ---"
-git clone --depth 1 https://github.com/${GITHUB_USER}/${GITHUB_REPO}.git /opt/lupus-alert
+git clone --depth 1 --branch ${GITHUB_BRANCH} https://github.com/${GITHUB_USER}/${GITHUB_REPO}.git /opt/lupus-alert
 
 echo "--- .env einrichten ---"
 cp /root/.lupus-env /opt/lupus-alert/.env
@@ -268,8 +280,9 @@ rm /root/.lupus-env
 
 echo "--- Dependencies & Build ---"
 cd /opt/lupus-alert
-pnpm install --frozen-lockfile
-pnpm build
+npm ci --no-audit --no-fund
+npm run build
+npm prune --omit=dev --no-audit --no-fund
 
 echo "--- Benutzer anlegen ---"
 useradd -r -s /bin/false -d /opt/lupus-alert lupus 2>/dev/null || true
@@ -280,10 +293,19 @@ echo "--- systemd Service ---"
 cp /opt/lupus-alert/lupus-alert.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable lupus-alert
-systemctl start lupus-alert
-sleep 2
-systemctl is-active lupus-alert && echo "Service läuft!" || echo "FEHLER: Service nicht aktiv"
+systemctl restart lupus-alert
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if curl -fsS http://127.0.0.1:3000/health >/dev/null 2>&1; then echo "Service läuft!"; exit 0; fi
+  sleep 1
+done
+echo "FEHLER: Der Service antwortet nicht."
+journalctl -u lupus-alert -n 30 --no-pager
+exit 1
 INNERSCRIPT
+pct push "$CT_ID" "$INNERTMP" /root/lupus-setup.sh --perms 700
+rm -f "$INNERTMP"
+pct exec "$CT_ID" -- bash /root/lupus-setup.sh </dev/null || err "Installation im Container fehlgeschlagen, siehe Meldungen oben."
+pct exec "$CT_ID" -- rm -f /root/lupus-setup.sh </dev/null || true
 
 # ── Abschluss ─────────────────────────────────────────────────────────────────
 step "Installation abgeschlossen"
