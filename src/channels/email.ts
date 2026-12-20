@@ -1,9 +1,10 @@
-import nodemailer from "nodemailer";
+import nodemailer, { type Transporter } from "nodemailer";
 import { config } from "../config.js";
+import { escapeHtml } from "../html.js";
 
-let _transporter: nodemailer.Transporter | null = null;
+let _transporter: Transporter | null = null;
 
-function getTransporter(): nodemailer.Transporter {
+function getTransporter(): Transporter {
   if (_transporter) return _transporter;
   _transporter = nodemailer.createTransport({
     host: config.SMTP_HOST,
@@ -28,6 +29,6 @@ export async function sendEmail(subject: string, body: string): Promise<void> {
     to:      config.EMAIL_TO.join(", "),
     subject,
     text:    body,
-    html:    `<pre style="font-family:monospace;font-size:14px">${body.replace(/</g, "&lt;")}</pre>`,
+    html:    `<pre style="font-family:monospace;font-size:14px">${escapeHtml(body)}</pre>`,
   });
 }

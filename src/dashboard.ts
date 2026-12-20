@@ -1,5 +1,6 @@
 import type { LogEntry } from "./eventlog.js";
 import { config } from "./config.js";
+import { escapeHtml } from "./html.js";
 
 function badge(enabled: boolean, label: string): string {
   const cls = enabled ? "badge-on" : "badge-off";
@@ -9,13 +10,13 @@ function badge(enabled: boolean, label: string): string {
 
 function eventRow(e: LogEntry): string {
   const icon = e.type === "alarm" ? "🔥" : e.type === "test" ? "🔔" : "⚠️";
-  const loc  = e.location ? `<span class="loc">${e.location}</span>` : "";
+  const loc  = e.location ? `<span class="loc">${escapeHtml(e.location)}</span>` : "";
   return `
   <tr class="${e.type === "alarm" ? "row-alarm" : ""}">
     <td>${icon}</td>
     <td>${e.ts?.replace("T", " ").slice(0, 19) ?? "—"}</td>
-    <td>${e.device ?? e.channel ?? "—"}</td>
-    <td>${e.event ?? e.type}${loc}</td>
+    <td>${escapeHtml(e.device ?? e.channel ?? "—")}</td>
+    <td>${escapeHtml(e.event ?? e.type)}${loc}</td>
   </tr>`;
 }
 
@@ -24,7 +25,7 @@ export function renderDashboard(events: LogEntry[]): string {
     badge(config.TELEGRAM_ENABLED, "Telegram"),
     badge(config.NTFY_ENABLED,     "ntfy"),
     badge(config.EMAIL_ENABLED,    "E-Mail"),
-    badge(config.SMS_ENABLED,      `SMS (${config.SMS_PROVIDER})`),
+    badge(config.SMS_ENABLED,      `SMS (${escapeHtml(config.SMS_PROVIDER)})`),
   ].join(" ");
 
   const rows = events.length
@@ -38,7 +39,6 @@ export function renderDashboard(events: LogEntry[]): string {
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>LUPUS Alert Server</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Sora:wght@300;600;800&display=swap');
     :root {
       --bg:     #0d0f14;
       --panel:  #13161e;
@@ -53,7 +53,7 @@ export function renderDashboard(events: LogEntry[]): string {
     body {
       background: var(--bg);
       color: var(--text);
-      font-family: 'Sora', sans-serif;
+      font-family: 'Sora', system-ui, sans-serif;
       font-weight: 300;
       min-height: 100vh;
       padding: 2rem 1.5rem;
@@ -148,9 +148,9 @@ export function renderDashboard(events: LogEntry[]): string {
       </code>
     </div>
     <div class="card">
-      <div class="card-title">Ereignisse gesamt</div>
+      <div class="card-title">Letzte Ereignisse</div>
       <span style="font-size:1.8rem;font-weight:800;color:var(--amber)">${events.length}</span>
-      <span style="color:var(--muted);font-size:.8rem;margin-left:.4rem">(letzte 200)</span>
+      <span style="color:var(--muted);font-size:.8rem;margin-left:.4rem">(höchstens 20 angezeigt)</span>
     </div>
   </div>
 

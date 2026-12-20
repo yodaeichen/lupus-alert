@@ -13,8 +13,7 @@ export async function sendTelegram(message: string): Promise<void> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           chat_id: chatId,
-          text: message,
-          parse_mode: "HTML",
+          text: message,   // reiner Text: Mit parse_mode "HTML" lehnt Telegram Meldungen mit "<" oder "&" ab
         }),
       });
       if (!res.ok) {
